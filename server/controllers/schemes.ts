@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-// TODO: Replace with Drizzle storage interface
+import { storage } from '../storage';
 import { InsertScheme } from '@shared/schema';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { extractStateFromAadhaar } from '../services/auth';
@@ -38,12 +38,20 @@ export const getAllSchemes = async (req: Request, res: Response): Promise<void> 
       ];
     }
 
-    const schemes = await SchemeModel.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
-
-    const total = await SchemeModel.countDocuments(query);
+    // Simplified for now - get all schemes and filter/paginate in memory
+    let allSchemes = await storage.getAllSchemes();
+    
+    // Apply search filter if provided
+    if (search) {
+      allSchemes = await storage.searchSchemes(search);
+    }
+    
+    // Apply pagination in memory
+    const schemes = allSchemes
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(skip, skip + limit);
+    
+    const total = allSchemes.length;
 
     res.json({
       schemes,
@@ -60,7 +68,7 @@ export const getAllSchemes = async (req: Request, res: Response): Promise<void> 
 
 export const getSchemeById = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
-    const scheme = await SchemeModel.findById(req.params.id);
+    const scheme = await storage.getScheme(req.params.id);
 
     if (!scheme || !scheme.isActive) {
       res.status(404).json({ message: 'Scheme not found' });
@@ -80,7 +88,7 @@ export const getEligibleSchemes = async (req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    const user = await UserModel.findById(req.user.userId);
+    const user = await storage.getUser(req.user.userId);
     if (!user) {
       res.status(404).json({ message: 'User not found' });
       return;

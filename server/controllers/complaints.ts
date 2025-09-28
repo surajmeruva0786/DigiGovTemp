@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-// TODO: Replace with Drizzle storage interface
+import { storage } from '../storage';
 import { InsertComplaint } from '@shared/schema';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { uploadFile } from '../services/cloudinary';
@@ -31,27 +31,24 @@ export const createComplaint = async (req: AuthenticatedRequest<{}, {}, InsertCo
       complaintData.attachments = uploadResults.map(result => result.secure_url);
     }
 
-    const complaint = new ComplaintModel(complaintData);
-    await complaint.save();
+    const complaint = await storage.createComplaint(complaintData);
 
     // Auto-assign to an available official based on category
-    const availableOfficial = await OfficialModel.findOne({
-      isActive: true,
-      department: { $regex: complaintData.category, $options: 'i' }
-    });
-
+    const availableOfficial = await storage.findActiveOfficialByCategory(complaintData.category);
+    
     if (availableOfficial) {
-      complaint.assignedTo = availableOfficial._id.toString();
-      complaint.status = 'in_progress';
-      await complaint.save();
+      await storage.updateComplaint(complaint.id, {
+        assignedTo: availableOfficial.id,
+        status: 'in_progress'
+      });
     }
-
+    
     res.status(201).json({
       message: 'Complaint filed successfully',
       complaint: {
-        id: complaint._id,
+        id: complaint.id,
         title: complaint.title,
-        status: complaint.status,
+        status: availableOfficial ? 'in_progress' : complaint.status,
         category: complaint.category
       }
     });
@@ -72,16 +69,16 @@ export const getUserComplaints = async (req: AuthenticatedRequest, res: Response
     const limit = parseInt(req.query.limit as string) || 10;
     const skip = (page - 1) * limit;
 
-    const complaints = await ComplaintModel.find({ userId: req.user.userId })
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('assignedTo', 'name department');
-
-    const total = await ComplaintModel.countDocuments({ userId: req.user.userId });
+    const complaints = await storage.getUserComplaintsWithOfficials(req.user.userId);
+    
+    // Apply pagination in memory for now (TODO: Add pagination to storage interface)
+    const total = complaints.length;
+    const paginatedComplaints = complaints
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(skip, skip + limit);
 
     res.json({
-      complaints,
+      complaints: paginatedComplaints,
       pagination: {
         current: page,
         total: Math.ceil(total / limit),
@@ -100,12 +97,9 @@ export const getComplaintById = async (req: AuthenticatedRequest<{ id: string }>
       return;
     }
 
-    const complaint = await ComplaintModel.findOne({
-      _id: req.params.id,
-      userId: req.user.userId
-    }).populate('assignedTo', 'name department designation');
+    const complaint = await storage.getComplaintWithOfficial(req.params.id);
 
-    if (!complaint) {
+    if (!complaint || complaint.userId !== req.user.userId) {
       res.status(404).json({ message: 'Complaint not found' });
       return;
     }
@@ -125,15 +119,10 @@ export const updateComplaintStatus = async (req: AuthenticatedRequest<{ id: stri
 
     const { status, resolution } = req.body;
     
-    const complaint = await ComplaintModel.findByIdAndUpdate(
-      req.params.id,
-      { 
-        status,
-        ...(resolution && { resolution }),
-        updatedAt: new Date()
-      },
-      { new: true }
-    );
+    const complaint = await storage.updateComplaint(req.params.id, { 
+      status,
+      ...(resolution && { resolution })
+    });
 
     if (!complaint) {
       res.status(404).json({ message: 'Complaint not found' });
@@ -147,7 +136,7 @@ export const updateComplaintStatus = async (req: AuthenticatedRequest<{ id: stri
       title: 'Complaint Status Updated',
       message: `Your complaint "${complaint.title}" has been ${status}`,
       priority: 'medium',
-      actionUrl: `/complaints/${complaint._id}`
+      actionUrl: `/complaints/${complaint.id}`
     });
 
     res.json({
@@ -177,11 +166,16 @@ export const uploadComplaintVoice = async (req: AuthenticatedRequest<{ id: strin
       resource_type: 'video' // Cloudinary uses 'video' for audio files
     });
 
-    const complaint = await ComplaintModel.findOneAndUpdate(
-      { _id: req.params.id, userId: req.user.userId },
-      { voiceRecording: uploadResult.secure_url },
-      { new: true }
-    );
+    // First verify the complaint belongs to the user
+    const existingComplaint = await storage.getComplaint(req.params.id);
+    if (!existingComplaint || existingComplaint.userId !== req.user.userId) {
+      res.status(404).json({ message: 'Complaint not found' });
+      return;
+    }
+    
+    const complaint = await storage.updateComplaint(req.params.id, { 
+      voiceRecording: uploadResult.secure_url 
+    });
 
     if (!complaint) {
       res.status(404).json({ message: 'Complaint not found' });

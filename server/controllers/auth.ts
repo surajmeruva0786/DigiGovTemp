@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-// TODO: Replace with Drizzle storage interface
+import { storage } from '../storage';
 import { hashPassword, comparePassword, generateToken, extractStateFromAadhaar, hashPin } from '../services/auth';
 import { createOTP, verifyOTP } from '../services/otp';
 import { RegisterUser, LoginUser, VerifyOTP } from '@shared/schema';
@@ -10,14 +10,7 @@ export const register = async (req: Request<{}, {}, RegisterUser>, res: Response
     const { username, email, password, aadhaarNumber, phoneNumber, name, address } = req.body;
     
     // Check if user already exists
-    const existingUser = await UserModel.findOne({
-      $or: [
-        { username },
-        { email },
-        { aadhaarNumber },
-        { phoneNumber }
-      ]
-    });
+    const existingUser = await storage.checkUserExists(username, email, aadhaarNumber, phoneNumber);
     
     if (existingUser) {
       res.status(400).json({ message: 'User with this username, email, Aadhaar, or phone number already exists' });
@@ -32,7 +25,7 @@ export const register = async (req: Request<{}, {}, RegisterUser>, res: Response
     const hashedPassword = await hashPassword(password);
     
     // Create user
-    const user = new UserModel({
+    const user = await storage.createUser({
       username,
       email,
       password: hashedPassword,
@@ -42,14 +35,12 @@ export const register = async (req: Request<{}, {}, RegisterUser>, res: Response
       address: updatedAddress
     });
     
-    await user.save();
-    
     // Generate OTP
-    const otp = await createOTP(user._id.toString(), 'registration');
+    const otp = await createOTP(user.id, 'registration');
     
     res.status(201).json({
       message: 'User registered successfully. Please verify OTP to activate your account.',
-      userId: user._id,
+      userId: user.id,
       otpSent: true
     });
   } catch (error) {
@@ -62,14 +53,14 @@ export const login = async (req: Request<{}, {}, LoginUser>, res: Response): Pro
   try {
     const { username, password, otp } = req.body;
     
-    // Find user
-    const user = await UserModel.findOne({
-      $or: [
-        { username },
-        { email: username },
-        { phoneNumber: username }
-      ]
-    });
+    // Find user (try username, email, or phone)
+    let user = await storage.getUserByUsername(username);
+    if (!user) {
+      user = await storage.getUserByEmail(username);
+    }
+    if (!user) {
+      user = await storage.getUserByPhone(username);
+    }
     
     if (!user) {
       res.status(401).json({ message: 'Invalid credentials' });
@@ -85,11 +76,11 @@ export const login = async (req: Request<{}, {}, LoginUser>, res: Response): Pro
     
     // If OTP is not provided, send OTP
     if (!otp) {
-      await createOTP(user._id.toString(), 'login');
+      await createOTP(user.id, 'login');
       res.status(200).json({
         message: 'OTP sent to your registered phone number',
         requiresOTP: true,
-        userId: user._id
+        userId: user.id
       });
       return;
     }
@@ -97,7 +88,7 @@ export const login = async (req: Request<{}, {}, LoginUser>, res: Response): Pro
     // Verify OTP
     try {
       await verifyOTP({
-        userId: user._id.toString(),
+        userId: user.id,
         otp,
         type: 'login'
       });
@@ -108,7 +99,7 @@ export const login = async (req: Request<{}, {}, LoginUser>, res: Response): Pro
     
     // Generate JWT token
     const token = generateToken({
-      id: user._id.toString(),
+      id: user.id,
       username: user.username,
       email: user.email,
       aadhaarNumber: user.aadhaarNumber,
@@ -124,13 +115,13 @@ export const login = async (req: Request<{}, {}, LoginUser>, res: Response): Pro
     });
     
     // Update OTP verification status
-    await UserModel.findByIdAndUpdate(user._id, { otpVerified: true });
+    await storage.updateUser(user.id, { otpVerified: true });
     
     res.json({
       message: 'Login successful',
       token,
       user: {
-        id: user._id,
+        id: user.id,
         username: user.username,
         email: user.email,
         name: user.name,
@@ -152,7 +143,7 @@ export const verifyRegistrationOTP = async (req: Request<{}, {}, VerifyOTP>, res
     await verifyOTP({ userId, otp, type });
     
     // Update user verification status
-    await UserModel.findByIdAndUpdate(userId, { 
+    await storage.updateUser(userId, { 
       isVerified: true,
       otpVerified: true 
     });
@@ -191,7 +182,7 @@ export const setupPIN = async (req: AuthenticatedRequest<{}, {}, { pin: string }
     
     const hashedPin = await hashPin(pin);
     
-    await UserModel.findByIdAndUpdate(req.user.userId, {
+    await storage.updateUser(req.user.userId, {
       pin: hashedPin,
       pinEnabled: true
     });
@@ -209,13 +200,16 @@ export const getCurrentUser = async (req: AuthenticatedRequest, res: Response): 
       return;
     }
     
-    const user = await UserModel.findById(req.user.userId).select('-password -pin');
+    const user = await storage.getUser(req.user.userId);
     if (!user) {
       res.status(404).json({ message: 'User not found' });
       return;
     }
     
-    res.json({ user });
+    // Remove sensitive fields
+    const { password, pin, ...safeUser } = user;
+    
+    res.json({ user: safeUser });
   } catch (error) {
     res.status(500).json({ message: 'Failed to get user data' });
   }

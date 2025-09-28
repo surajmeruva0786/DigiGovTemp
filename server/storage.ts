@@ -1,5 +1,5 @@
 import { getDB } from './config/database';
-import { eq, and, or, like } from 'drizzle-orm';
+import { eq, and, or, like, ilike } from 'drizzle-orm';
 import { 
   users, 
   officials, 
@@ -28,17 +28,23 @@ export interface IStorage {
   // User operations
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
+  getUserByEmail(email: string): Promise<User | undefined>;
+  getUserByPhone(phone: string): Promise<User | undefined>;
+  checkUserExists(username: string, email: string, aadhaarNumber: string, phoneNumber: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   updateUser(id: string, user: Partial<User>): Promise<User | undefined>;
   
   // Official operations
   getOfficial(id: string): Promise<Official | undefined>;
   createOfficial(official: InsertOfficial): Promise<Official>;
+  findActiveOfficialByCategory(category: string): Promise<Official | undefined>;
   
   // Complaint operations
   getComplaint(id: string): Promise<Complaint | undefined>;
+  getComplaintWithOfficial(id: string): Promise<any>;
   createComplaint(complaint: InsertComplaint): Promise<Complaint>;
   getUserComplaints(userId: string): Promise<Complaint[]>;
+  getUserComplaintsWithOfficials(userId: string): Promise<any[]>;
   updateComplaint(id: string, complaint: Partial<Complaint>): Promise<Complaint | undefined>;
   
   // Child operations
@@ -89,6 +95,28 @@ export class DrizzleStorage implements IStorage {
     return result[0];
   }
 
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const result = await this.db.select().from(users).where(eq(users.email, email)).limit(1);
+    return result[0];
+  }
+
+  async getUserByPhone(phone: string): Promise<User | undefined> {
+    const result = await this.db.select().from(users).where(eq(users.phoneNumber, phone)).limit(1);
+    return result[0];
+  }
+
+  async checkUserExists(username: string, email: string, aadhaarNumber: string, phoneNumber: string): Promise<User | undefined> {
+    const result = await this.db.select().from(users).where(
+      or(
+        eq(users.username, username),
+        eq(users.email, email),
+        eq(users.aadhaarNumber, aadhaarNumber),
+        eq(users.phoneNumber, phoneNumber)
+      )
+    ).limit(1);
+    return result[0];
+  }
+
   async createUser(user: InsertUser): Promise<User> {
     const result = await this.db.insert(users).values(user).returning();
     return result[0];
@@ -113,6 +141,16 @@ export class DrizzleStorage implements IStorage {
     return result[0];
   }
 
+  async findActiveOfficialByCategory(category: string): Promise<Official | undefined> {
+    const result = await this.db.select().from(officials).where(
+      and(
+        eq(officials.isActive, true),
+        ilike(officials.department, `%${category}%`)
+      )
+    ).limit(1);
+    return result[0];
+  }
+
   // Complaint operations
   async getComplaint(id: string): Promise<Complaint | undefined> {
     const result = await this.db.select().from(complaints).where(eq(complaints.id, id)).limit(1);
@@ -126,6 +164,61 @@ export class DrizzleStorage implements IStorage {
 
   async getUserComplaints(userId: string): Promise<Complaint[]> {
     return await this.db.select().from(complaints).where(eq(complaints.userId, userId));
+  }
+
+  async getComplaintWithOfficial(id: string): Promise<any> {
+    const complaint = await this.getComplaint(id);
+    if (!complaint) return undefined;
+    
+    if (complaint.assignedTo) {
+      const official = await this.getOfficial(complaint.assignedTo);
+      return { 
+        ...complaint, 
+        assignedTo: official ? {
+          _id: official.id,
+          name: official.name,
+          department: official.department,
+          designation: official.designation || 'Officer'
+        } : complaint.assignedTo
+      };
+    }
+    
+    return complaint;
+  }
+
+  async getUserComplaintsWithOfficials(userId: string): Promise<any[]> {
+    const complaints = await this.getUserComplaints(userId);
+    
+    // Get all unique official IDs
+    const officialIds = [...new Set(complaints.map(c => c.assignedTo).filter(Boolean))];
+    
+    // Fetch all officials in one batch
+    const officials = await Promise.all(
+      officialIds.map(id => this.getOfficial(id!))
+    );
+    
+    // Create a map for quick lookup
+    const officialMap = new Map();
+    officials.forEach((official, index) => {
+      if (official) officialMap.set(officialIds[index], official);
+    });
+    
+    // Enhance complaints with official data - populate assignedTo with official info
+    return complaints.map(complaint => {
+      if (complaint.assignedTo) {
+        const official = officialMap.get(complaint.assignedTo);
+        return {
+          ...complaint,
+          assignedTo: official ? {
+            _id: official.id,
+            name: official.name,
+            department: official.department,
+            designation: official.designation || 'Officer'
+          } : complaint.assignedTo
+        };
+      }
+      return complaint;
+    });
   }
 
   async updateComplaint(id: string, complaintData: Partial<Complaint>): Promise<Complaint | undefined> {

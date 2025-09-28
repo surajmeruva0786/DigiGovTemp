@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-// TODO: Replace with Drizzle storage interface
+import { storage } from '../storage';
 import { InsertChild } from '@shared/schema';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { createNotification, checkVaccinationReminders, checkAttendanceReminders } from '../services/notifications';
@@ -16,13 +16,12 @@ export const addChild = async (req: AuthenticatedRequest<{}, {}, InsertChild>, r
       parentId: req.user.userId
     };
 
-    const child = new ChildModel(childData);
-    await child.save();
+    const child = await storage.createChild(childData);
 
     res.status(201).json({
       message: 'Child added successfully',
       child: {
-        id: child._id,
+        id: child.id,
         name: child.name,
         dateOfBirth: child.dateOfBirth
       }
@@ -40,8 +39,7 @@ export const getUserChildren = async (req: AuthenticatedRequest, res: Response):
       return;
     }
 
-    const children = await ChildModel.find({ parentId: req.user.userId })
-      .sort({ createdAt: -1 });
+    const children = await storage.getUserChildren(req.user.userId);
 
     res.json({ children });
   } catch (error) {
@@ -56,12 +54,9 @@ export const getChildById = async (req: AuthenticatedRequest<{ id: string }>, re
       return;
     }
 
-    const child = await ChildModel.findOne({
-      _id: req.params.id,
-      parentId: req.user.userId
-    });
-
-    if (!child) {
+    const child = await storage.getChild(req.params.id);
+    
+    if (!child || child.parentId !== req.user.userId) {
       res.status(404).json({ message: 'Child not found' });
       return;
     }
@@ -79,11 +74,14 @@ export const updateChild = async (req: AuthenticatedRequest<{ id: string }, {}, 
       return;
     }
 
-    const child = await ChildModel.findOneAndUpdate(
-      { _id: req.params.id, parentId: req.user.userId },
-      req.body,
-      { new: true }
-    );
+    // First verify the child belongs to the user
+    const existingChild = await storage.getChild(req.params.id);
+    if (!existingChild || existingChild.parentId !== req.user.userId) {
+      res.status(404).json({ message: 'Child not found' });
+      return;
+    }
+    
+    const child = await storage.updateChild(req.params.id, req.body);
 
     if (!child) {
       res.status(404).json({ message: 'Child not found' });
@@ -115,11 +113,18 @@ export const addVaccination = async (req: AuthenticatedRequest<{ id: string }, {
       completed
     };
 
-    const child = await ChildModel.findOneAndUpdate(
-      { _id: req.params.id, parentId: req.user.userId },
-      { $push: { vaccinations: vaccination } },
-      { new: true }
-    );
+    // First verify the child belongs to the user
+    const existingChild = await storage.getChild(req.params.id);
+    if (!existingChild || existingChild.parentId !== req.user.userId) {
+      res.status(404).json({ message: 'Child not found' });
+      return;
+    }
+    
+    // Add vaccination to the array
+    const updatedVaccinations = [...(existingChild.vaccinations || []), vaccination];
+    const child = await storage.updateChild(req.params.id, { 
+      vaccinations: updatedVaccinations 
+    });
 
     if (!child) {
       res.status(404).json({ message: 'Child not found' });
@@ -150,11 +155,18 @@ export const addAttendance = async (req: AuthenticatedRequest<{ id: string }, {}
       reason
     };
 
-    const child = await ChildModel.findOneAndUpdate(
-      { _id: req.params.id, parentId: req.user.userId },
-      { $push: { attendance: attendance } },
-      { new: true }
-    );
+    // First verify the child belongs to the user
+    const existingChild = await storage.getChild(req.params.id);
+    if (!existingChild || existingChild.parentId !== req.user.userId) {
+      res.status(404).json({ message: 'Child not found' });
+      return;
+    }
+    
+    // Add attendance record to the array  
+    const updatedAttendance = [...(existingChild.attendance || []), attendance];
+    const child = await storage.updateChild(req.params.id, { 
+      attendance: updatedAttendance 
+    });
 
     if (!child) {
       res.status(404).json({ message: 'Child not found' });
@@ -187,11 +199,18 @@ export const addHealthRecord = async (req: AuthenticatedRequest<{ id: string }, 
       doctorName
     };
 
-    const child = await ChildModel.findOneAndUpdate(
-      { _id: req.params.id, parentId: req.user.userId },
-      { $push: { healthRecords: healthRecord } },
-      { new: true }
-    );
+    // First verify the child belongs to the user
+    const existingChild = await storage.getChild(req.params.id);
+    if (!existingChild || existingChild.parentId !== req.user.userId) {
+      res.status(404).json({ message: 'Child not found' });
+      return;
+    }
+    
+    // Add health record to the array
+    const updatedHealthRecords = [...(existingChild.healthRecords || []), healthRecord];
+    const child = await storage.updateChild(req.params.id, { 
+      healthRecords: updatedHealthRecords 
+    });
 
     if (!child) {
       res.status(404).json({ message: 'Child not found' });
@@ -214,7 +233,7 @@ export const getChildrenSummary = async (req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    const children = await ChildModel.find({ parentId: req.user.userId });
+    const children = await storage.getUserChildren(req.user.userId);
 
     const summary = children.map(child => {
       const totalAttendance = child.attendance.length;
@@ -226,7 +245,7 @@ export const getChildrenSummary = async (req: AuthenticatedRequest, res: Respons
       );
 
       return {
-        id: child._id,
+        id: child.id,
         name: child.name,
         dateOfBirth: child.dateOfBirth,
         schoolName: child.schoolName,
@@ -250,7 +269,7 @@ export const checkReminders = async (req: AuthenticatedRequest, res: Response): 
       return;
     }
 
-    const children = await ChildModel.find({ parentId: req.user.userId });
+    const children = await storage.getUserChildren(req.user.userId);
     
     checkVaccinationReminders(children);
     checkAttendanceReminders(children);
