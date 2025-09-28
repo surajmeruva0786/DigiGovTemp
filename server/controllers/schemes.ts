@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
-import { SchemeModel } from '../models/Scheme';
-import { UserModel } from '../models/User';
+// TODO: Replace with Drizzle storage interface
 import { InsertScheme } from '@shared/schema';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { extractStateFromAadhaar } from '../services/auth';

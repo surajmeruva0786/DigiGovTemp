@@ -1,7 +1,7 @@
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
-import mongoose from 'mongoose';
+import { connectDB } from "./config/database";
 
 const app = express();
 app.use(express.json({ limit: '10mb' }));
@@ -41,17 +41,12 @@ app.use((req, res, next) => {
 });
 
 (async () => {
-  // Connect to MongoDB
+  // Connect to PostgreSQL
   try {
-    const mongoUri = process.env.MONGODB_URI || process.env.DATABASE_URL;
-    if (mongoUri) {
-      await mongoose.connect(mongoUri);
-      log('MongoDB connected successfully');
-    } else {
-      log('No MongoDB URI provided, running without database');
-    }
+    await connectDB();
+    log('PostgreSQL connected successfully');
   } catch (error) {
-    log(`MongoDB connection failed: ${error}`);
+    log(`PostgreSQL connection failed: ${error}`);
   }
 
   const server = await registerRoutes(app);

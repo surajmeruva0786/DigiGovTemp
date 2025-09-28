@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { ChildModel } from '../models/Child';
+// TODO: Replace with Drizzle storage interface
 import { InsertChild } from '@shared/schema';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { createNotification, checkVaccinationReminders, checkAttendanceReminders } from '../services/notifications';

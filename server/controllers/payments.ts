@@ -1,11 +1,11 @@
 import { Request, Response } from 'express';
-import { PaymentModel } from '../models/Payment';
+// TODO: Replace with Drizzle storage interface
 import { InsertPayment } from '@shared/schema';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { createOTP, verifyOTP } from '../services/otp';
 import { sendBillDueReminder } from '../services/notifications';
 import { comparePin } from '../services/auth';
-import { UserModel } from '../models/User';
+// TODO: Replace with Drizzle storage interface
 
 export const addBill = async (req: AuthenticatedRequest<{}, {}, InsertPayment>, res: Response): Promise<void> => {
   try {

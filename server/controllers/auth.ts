@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { UserModel } from '../models/User';
+// TODO: Replace with Drizzle storage interface
 import { hashPassword, comparePassword, generateToken, extractStateFromAadhaar, hashPin } from '../services/auth';
 import { createOTP, verifyOTP } from '../services/otp';
 import { RegisterUser, LoginUser, VerifyOTP } from '@shared/schema';

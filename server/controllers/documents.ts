@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { DocumentModel } from '../models/Document';
+// TODO: Replace with Drizzle storage interface
 import { InsertDocument } from '@shared/schema';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { uploadFile, deleteFile } from '../services/cloudinary';

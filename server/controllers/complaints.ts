@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
-import { ComplaintModel } from '../models/Complaint';
-import { OfficialModel } from '../models/Official';
+// TODO: Replace with Drizzle storage interface
 import { InsertComplaint } from '@shared/schema';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { uploadFile } from '../services/cloudinary';
